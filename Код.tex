@@ -1,0 +1,66 @@
+\appendix{Фрагменты исходного кода серверной части}
+
+Ниже приведены фрагменты основных файлов серверной части информационной системы.
+
+Схема базы данных (prisma/schema.prisma)
+\lstinputlisting[frame=none]{listings/schema.prisma}
+
+\newpage
+Механизм сессий на основе HMAC (src/server/auth/session.ts)
+\lstinputlisting[frame=none]{listings/session.ts}
+
+\newpage
+Хэширование и проверка паролей (src/server/auth/password.ts)
+\lstinputlisting[frame=none]{listings/password.ts}
+
+\newpage
+Получение сессии в обработчике маршрута (src/server/auth/get-auth-session.ts)
+\lstinputlisting[frame=none]{listings/get-auth-session.ts}
+
+\newpage
+Обработчик входа в систему (src/app/api/auth/login/route.ts)
+\lstinputlisting[frame=none]{listings/login-route.ts}
+
+\newpage
+Сервис аутентификации (src/server/services/auth.service.ts)
+\lstinputlisting[frame=none]{listings/auth.service.ts}
+
+\newpage
+Репозиторий операций (src/server/repositories/operation.repository.ts)
+\lstinputlisting[frame=none]{listings/operation.repository.ts}
+
+\newpage
+Репозиторий налоговых данных (src/server/repositories/tax.repository.ts)
+\lstinputlisting[frame=none]{listings/tax.repository.ts}
+
+\newpage
+Сервис учёта операций (src/server/services/operation.service.ts)
+\lstinputlisting[frame=none]{listings/operation.service.ts}
+
+\newpage
+Сервис аналитики (src/server/services/analytics.service.ts)
+\lstinputlisting[frame=none]{listings/analytics.service.ts}
+
+\ifВКР{
+\newpage
+\addcontentsline{toc}{section}{На отдельных листах (CD-RW в прикрепленном конверте)}
+\noindent
+\begin{tabular}{p{5.8cm}C{4.8cm}C{4.8cm}}
+   Автор ВКР & \lhrulefill{\fill} & \fillcenter\Автор \\
+            \setarstrut{\footnotesize}
+           & \footnotesize{(подпись, дата)} & \\
+            \restorearstrut
+   Руководитель ВКР & \lhrulefill{\fill} & \fillcenter\Руководитель \\
+            \setarstrut{\footnotesize}
+           & \footnotesize{(подпись, дата)} & \\
+            \restorearstrut
+   Нормоконтроль & \lhrulefill{\fill} & \fillcenter\Нормоконтроль \\
+            \setarstrut{\footnotesize}
+           & \footnotesize{(подпись, дата)} & \\
+            \restorearstrut
+\end{tabular}
+\vskip 2cm
+\begin{center}
+\textbf{Место для диска}
+\end{center}
+}\fi

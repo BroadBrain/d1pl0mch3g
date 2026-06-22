@@ -1,0 +1,846 @@
+\section{Рабочий проект}
+
+В разделе описывается реализация серверной части информационной системы мониторинга и анализа финансового поведения самозанятого предпринимателя. Серверная часть построена на платформе Next.js~16 с использованием TypeScript и организована по принципу трёхслойной архитектуры: слой маршрутизации (Route~Handlers), слой сервисов (Services) и слой репозиториев (Repositories). Постоянное хранилище данных --- SQLite, доступ к которому осуществляется через ORM~Prisma.
+
+\subsection{Спецификация серверных модулей}
+
+Серверная часть информационной системы организована в виде набора модулей, каждый из которых реализует одну предметную область. Структура серверных модулей приведена в таблице~\ref{tab:rp_modules}.
+
+\begin{xltabular}{\textwidth}{|p{0.45\linewidth}|X|}
+	\caption{Серверные модули системы\label{tab:rp_modules}}\\
+	\hline
+	\textbf{Путь} & \textbf{Назначение} \\ \hline
+	\endfirsthead
+	\continuecaption{Продолжение таблицы \ref{tab:rp_modules}}
+	\textbf{Путь} & \textbf{Назначение} \\ \hline
+	\endhead
+	\endlastfoot
+	\texttt{src/server/auth/session.ts} & Управление сессией: формирование и проверка HMAC-токена, установка и очистка cookie \\ \hline
+	\texttt{src/server/auth/get-auth-session.ts} & Вспомогательная функция получения сессии в Route~Handler \\ \hline
+	\texttt{src/server/services/auth.service.ts} & Бизнес-логика аутентификации и регистрации \\ \hline
+	\texttt{src/server/services/operation.service.ts} & Учёт финансовых операций: CRUD, активация плановых операций \\ \hline
+	\texttt{src/server/services/category.service.ts} & Управление категориями операций \\ \hline
+	\texttt{src/server/services/client.service.ts} & Управление справочником клиентов \\ \hline
+	\texttt{src/server/services/tax.service.ts} & Расчёт НПД по месяцам, учёт налогового бонуса и годового лимита \\ \hline
+	\texttt{src/server/services/analytics.service.ts} & Аналитика: сравнение периодов, расходы по категориям, клиентская концентрация \\ \hline
+	\texttt{src/server/services/forecast.service.ts} & Прогнозирование доходов и расходов на 6~месяцев (EWMA + убывающий тренд) \\ \hline
+	\texttt{src/server/services/dashboard.service.ts} & Дашборд: ключевые показатели, предупреждения, финансовые риски \\ \hline
+	\texttt{src/server/repositories/} & Слой доступа к данным: изолированные запросы Prisma для каждого домена \\ \hline
+	\texttt{src/app/api/} & Route~Handlers --- точки входа REST~API \\ \hline
+\end{xltabular}
+
+\subsubsection{Модуль аутентификации}
+
+Модуль аутентификации состоит из двух файлов: \texttt{session.ts} реализует низкоуровневую работу с cookie и токенами, \texttt{auth.service.ts} --- бизнес-логику входа и регистрации.
+
+Функции модуля \texttt{src/server/auth/session.ts} приведены в таблице~\ref{tab:rp_session}.
+
+\begin{xltabular}{\textwidth}{|p{0.28\linewidth}|p{0.22\linewidth}|X|}
+	\caption{Функции модуля session.ts\label{tab:rp_session}}\\
+	\hline
+	\textbf{Функция} & \textbf{Аргументы} & \textbf{Описание} \\ \hline
+	\endfirsthead
+	\continuecaption{Продолжение таблицы \ref{tab:rp_session}}
+	\textbf{Функция} & \textbf{Аргументы} & \textbf{Описание} \\ \hline
+	\endhead
+	\endlastfoot
+	\texttt{sign} & \texttt{userId: string} & Формирует токен вида \texttt{userId:HMAC(userId, AUTH\_SECRET)} с использованием алгоритма SHA-256 \\ \hline
+	\texttt{verify} & \texttt{token: string} & Проверяет подпись токена, возвращает \texttt{userId} при успехе или \texttt{null} при недопустимом значении \\ \hline
+	\texttt{setSessionCookie} & \texttt{userId: string} & Устанавливает \texttt{httpOnly}-cookie с подписанным токеном сроком на 1~год \\ \hline
+	\texttt{getSessionUserId} & --- & Читает cookie из запроса, верифицирует подпись и возвращает \texttt{userId} или \texttt{null} \\ \hline
+	\texttt{clearSessionCookie} & --- & Удаляет cookie сессии при выходе пользователя \\ \hline
+\end{xltabular}
+
+Функции сервиса \texttt{src/server/services/auth.service.ts} приведены в таблице~\ref{tab:rp_authservice}.
+
+\begin{xltabular}{\textwidth}{|p{0.28\linewidth}|p{0.28\linewidth}|X|}
+	\caption{Функции auth.service.ts\label{tab:rp_authservice}}\\
+	\hline
+	\textbf{Функция} & \textbf{Аргументы} & \textbf{Описание} \\ \hline
+	\endfirsthead
+	\continuecaption{Продолжение таблицы \ref{tab:rp_authservice}}
+	\textbf{Функция} & \textbf{Аргументы} & \textbf{Описание} \\ \hline
+	\endhead
+	\endlastfoot
+	\texttt{login} & \texttt{username, password: string} & Проверяет логин и хэш пароля, возвращает объект \texttt{AuthSession} \\ \hline
+	\texttt{register} & \texttt{username, password: string} & Валидирует данные, проверяет уникальность логина, создаёт пользователя, возвращает \texttt{AuthSession} \\ \hline
+	\texttt{getSession} & \texttt{userId: string} & Возвращает данные сессии (userId, username, name) по идентификатору пользователя \\ \hline
+\end{xltabular}
+
+Маршруты REST~API модуля аутентификации приведены в таблице~\ref{tab:rp_auth_api}.
+
+\begin{xltabular}{\textwidth}{|p{0.38\linewidth}|p{0.12\linewidth}|X|}
+	\caption{Маршруты API аутентификации\label{tab:rp_auth_api}}\\
+	\hline
+	\textbf{Маршрут} & \textbf{Метод} & \textbf{Описание} \\ \hline
+	\endfirsthead
+	\continuecaption{Продолжение таблицы \ref{tab:rp_auth_api}}
+	\textbf{Маршрут} & \textbf{Метод} & \textbf{Описание} \\ \hline
+	\endhead
+	\endlastfoot
+	\texttt{/api/auth/login} & POST & Вход: проверяет учётные данные, устанавливает cookie \\ \hline
+	\texttt{/api/auth/register} & POST & Регистрация: создаёт учётную запись, устанавливает cookie \\ \hline
+	\texttt{/api/auth/logout} & POST & Выход: очищает cookie сессии \\ \hline
+	\texttt{/api/auth/me} & GET & Возвращает данные текущего пользователя \\ \hline
+\end{xltabular}
+
+Фрагмент реализации механизма формирования и проверки токена представлен на рисунке~\ref{fig:rp_session}.
+
+\begin{figure}[H]
+\begin{lstlisting}
+function sign(userId) {
+  const sig = createHmac("sha256", secret())
+                .update(userId).digest("hex");
+  return `${userId}:${sig}`;
+}
+
+function verify(token) {
+  const sep = token.lastIndexOf(":");
+  if (sep === -1) return null;
+  const userId = token.slice(0, sep);
+  const sig    = token.slice(sep + 1);
+  const expected = createHmac("sha256", secret())
+                     .update(userId).digest("hex");
+  return sig === expected ? userId : null;
+}
+\end{lstlisting}
+\caption{Фрагмент session.ts: формирование и проверка HMAC-токена}
+\label{fig:rp_session}
+\end{figure}
+
+Последовательность обработки запроса на регистрацию нового пользователя представлена на рисунке~\ref{fig:rp_seq_register}. Route~Handler принимает учётные данные, сервис проверяет уникальность логина, создаёт запись пользователя с хэшем пароля, после чего устанавливается cookie с подписанным HMAC-токеном.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[x=1cm,y=1cm]
+  \node[seqactor] (c)  at (0,0)  {Клиент\\(SPA)};
+  \node[seqactor] (s)  at (6,0)  {Route Handler\\+ auth.service};
+  \node[seqactor] (db) at (12,0) {SQLite\\(Prisma)};
+  \foreach \n in {c,s,db} \draw[seqline] (\n.south) -- ++(0,-7);
+
+  \draw[seqmsg] (0,-1.0) -- node[seqlbl]{POST /api/auth/register\\\{username, password\}} (6,-1.0);
+  \draw[seqmsg] (6,-2.2) -- node[seqlbl]{SELECT по username} (12,-2.2);
+  \draw[seqret] (12,-3.0) -- node[seqlbl]{запись не найдена} (6,-3.0);
+  \draw[seqmsg] (6,-4.0) -- node[seqlbl]{INSERT User\\(passwordHash = bcrypt)} (12,-4.0);
+  \draw[seqret] (12,-4.8) -- node[seqlbl]{userId} (6,-4.8);
+  \draw[seqmsg] (6,-5.6) -- ++(1.6,0) -- ++(0,-0.5) -- (6,-6.1);
+  \node[font=\scriptsize, anchor=west] at (7.7,-5.85) {setSessionCookie (HMAC-токен)};
+  \draw[seqret] (6,-6.9) -- node[seqlbl]{200 OK, Set-Cookie: session} (0,-6.9);
+\end{tikzpicture}
+\caption{Диаграмма последовательности: регистрация пользователя}
+\label{fig:rp_seq_register}
+\end{figure}
+
+\subsubsection{Модуль учёта финансовых операций}
+
+Модуль обеспечивает создание, чтение, обновление и удаление финансовых операций пользователя, а также управление шаблонами и активацию плановых операций. Функции сервиса \texttt{src/server/services/operation.service.ts} приведены в таблице~\ref{tab:rp_opservice}.
+
+\begin{xltabular}{\textwidth}{|p{0.22\linewidth}|p{0.26\linewidth}|X|}
+	\caption{Функции operation.service.ts\label{tab:rp_opservice}}\\
+	\hline
+	\textbf{Функция} & \textbf{Аргументы} & \textbf{Описание} \\ \hline
+	\endfirsthead
+	\continuecaption{Продолжение таблицы \ref{tab:rp_opservice}}
+	\textbf{Функция} & \textbf{Аргументы} & \textbf{Описание} \\ \hline
+	\endhead
+	\endlastfoot
+	\texttt{list} & \texttt{userId, filters} & Возвращает список операций пользователя с фильтрацией по месяцу, категории и клиенту; помечает плановые и сверхлимитные операции \\ \hline
+	\texttt{create} & \texttt{userId, data} & Создаёт операцию после проверки существования категории и клиента \\ \hline
+	\texttt{update} & \texttt{id, userId, data} & Обновляет поля операции с повторной валидацией ссылок \\ \hline
+	\texttt{delete} & \texttt{id, userId} & Удаляет операцию; при наличии связанного \texttt{TaxPayment} удаляет оба объекта в транзакции \\ \hline
+	\texttt{activateNow} & \texttt{id, userId} & Переводит плановую операцию в статус выполненной с датой сегодня \\ \hline
+\end{xltabular}
+
+Маршруты REST~API модуля учёта операций приведены в таблице~\ref{tab:rp_op_api}.
+
+\begin{xltabular}{\textwidth}{|p{0.40\linewidth}|p{0.14\linewidth}|X|}
+	\caption{Маршруты API учёта операций\label{tab:rp_op_api}}\\
+	\hline
+	\textbf{Маршрут} & \textbf{Метод} & \textbf{Описание} \\ \hline
+	\endfirsthead
+	\continuecaption{Продолжение таблицы \ref{tab:rp_op_api}}
+	\textbf{Маршрут} & \textbf{Метод} & \textbf{Описание} \\ \hline
+	\endhead
+	\endlastfoot
+	\texttt{/api/v1/operations} & GET & Список операций (параметры: \texttt{month}, \texttt{categoryId}, \texttt{clientId}) \\ \hline
+	\texttt{/api/v1/operations} & POST & Создание новой операции \\ \hline
+	\texttt{/api/v1/operations/[id]} & GET & Получение операции по идентификатору \\ \hline
+	\texttt{/api/v1/operations/[id]} & PATCH & Обновление операции \\ \hline
+	\texttt{/api/v1/operations/[id]} & DELETE & Удаление операции \\ \hline
+	\texttt{/api/v1/operations/[id]/activate} & POST & Активация плановой операции \\ \hline
+	\texttt{/api/v1/templates} & GET & Список шаблонов операций \\ \hline
+	\texttt{/api/v1/templates} & POST & Создание шаблона \\ \hline
+	\texttt{/api/v1/templates/[id]} & PATCH & Обновление шаблона \\ \hline
+	\texttt{/api/v1/templates/[id]} & DELETE & Удаление шаблона \\ \hline
+\end{xltabular}
+
+Последовательность создания новой финансовой операции представлена на рисунке~\ref{fig:rp_seq_operation}. Перед вставкой записи сервис проверяет существование указанной категории и клиента и соответствие типа категории типу операции.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[x=1cm,y=1cm]
+  \node[seqactor] (c)  at (0,0)  {Клиент\\(SPA)};
+  \node[seqactor] (s)  at (6,0)  {Route Handler\\+ operation.service};
+  \node[seqactor] (db) at (12,0) {SQLite\\(Prisma)};
+  \foreach \n in {c,s,db} \draw[seqline] (\n.south) -- ++(0,-7.2);
+
+  \draw[seqmsg] (0,-1.0) -- node[seqlbl, font=\tiny]{POST /api/v1/operations\\\{type, amount, date, categoryId, ...\}} (6,-1.0);
+  \draw[seqmsg] (6,-2.4) -- node[seqlbl]{SELECT Category, Client (validateReferences)} (12,-2.4);
+  \draw[seqret] (12,-3.2) -- node[seqlbl]{category, client} (6,-3.2);
+  \draw[seqmsg] (6,-4.0) -- ++(1.6,0) -- ++(0,-0.5) -- (6,-4.5);
+  \node[font=\scriptsize, anchor=west] at (7.7,-4.25) {проверка типа категории};
+  \draw[seqmsg] (6,-5.3) -- node[seqlbl]{INSERT Operation} (12,-5.3);
+  \draw[seqret] (12,-6.1) -- node[seqlbl]{operation} (6,-6.1);
+  \draw[seqret] (6,-7.0) -- node[seqlbl]{201 Created (OperationDto)} (0,-7.0);
+\end{tikzpicture}
+\caption{Диаграмма последовательности: создание финансовой операции}
+\label{fig:rp_seq_operation}
+\end{figure}
+
+\subsubsection{Модуль справочников}
+
+Модуль реализует ведение двух справочников: категорий операций и контрагентов (клиентов). Оба справочника поддерживают CRUD-операции и ручное упорядочивание позиций. Маршруты REST~API модуля справочников приведены в таблице~\ref{tab:rp_ref_api}.
+
+\begin{xltabular}{\textwidth}{|p{0.40\linewidth}|p{0.14\linewidth}|X|}
+	\caption{Маршруты API справочников\label{tab:rp_ref_api}}\\
+	\hline
+	\textbf{Маршрут} & \textbf{Метод} & \textbf{Описание} \\ \hline
+	\endfirsthead
+	\continuecaption{Продолжение таблицы \ref{tab:rp_ref_api}}
+	\textbf{Маршрут} & \textbf{Метод} & \textbf{Описание} \\ \hline
+	\endhead
+	\endlastfoot
+	\texttt{/api/v1/categories} & GET & Список категорий пользователя \\ \hline
+	\texttt{/api/v1/categories} & POST & Создание категории \\ \hline
+	\texttt{/api/v1/categories/[id]} & PATCH & Переименование категории \\ \hline
+	\texttt{/api/v1/categories/[id]} & DELETE & Удаление категории \\ \hline
+	\texttt{/api/v1/categories/reorder} & POST & Обновление порядка отображения категорий \\ \hline
+	\texttt{/api/v1/clients} & GET & Список клиентов пользователя \\ \hline
+	\texttt{/api/v1/clients} & POST & Создание клиента \\ \hline
+	\texttt{/api/v1/clients/[id]} & PATCH & Обновление данных клиента \\ \hline
+	\texttt{/api/v1/clients/[id]} & DELETE & Удаление клиента \\ \hline
+	\texttt{/api/v1/clients/reorder} & POST & Обновление порядка отображения клиентов \\ \hline
+\end{xltabular}
+
+\subsubsection{Модуль расчёта налога НПД}
+
+Модуль реализует полный расчёт налоговых обязательств пользователя с учётом ставок по типу контрагента, налогового бонуса в размере 10~000~рублей и годового лимита дохода 2~400~000~рублей. Функции сервиса \texttt{src/server/services/tax.service.ts} приведены в таблице~\ref{tab:rp_taxservice}.
+
+\begin{xltabular}{\textwidth}{|p{0.24\linewidth}|p{0.28\linewidth}|X|}
+	\caption{Функции tax.service.ts\label{tab:rp_taxservice}}\\
+	\hline
+	\textbf{Функция} & \textbf{Аргументы} & \textbf{Описание} \\ \hline
+	\endfirsthead
+	\continuecaption{Продолжение таблицы \ref{tab:rp_taxservice}}
+	\textbf{Функция} & \textbf{Аргументы} & \textbf{Описание} \\ \hline
+	\endhead
+	\endlastfoot
+	\texttt{getTaxSummary} & \texttt{userId: string} & Рассчитывает НПД по каждому месяцу истории доходов; учитывает ставки 4\,\% и 6\,\%, налоговый бонус и операции сверх годового лимита; возвращает полную сводку \\ \hline
+	\texttt{createPayment} & \texttt{userId, month, amount, date, note} & Создаёт запись об уплате НПД и связанную расходную операцию в единой транзакции \\ \hline
+	\texttt{deletePayment} & \texttt{userId, paymentId} & Удаляет запись об уплате и связанную операцию в единой транзакции \\ \hline
+\end{xltabular}
+
+Маршруты REST~API модуля расчёта НПД приведены в таблице~\ref{tab:rp_tax_api}.
+
+\begin{xltabular}{\textwidth}{|p{0.40\linewidth}|p{0.14\linewidth}|X|}
+	\caption{Маршруты API расчёта НПД\label{tab:rp_tax_api}}\\
+	\hline
+	\textbf{Маршрут} & \textbf{Метод} & \textbf{Описание} \\ \hline
+	\endfirsthead
+	\continuecaption{Продолжение таблицы \ref{tab:rp_tax_api}}
+	\textbf{Маршрут} & \textbf{Метод} & \textbf{Описание} \\ \hline
+	\endhead
+	\endlastfoot
+	\texttt{/api/v1/tax} & GET & Сводка по НПД за все месяцы истории \\ \hline
+	\texttt{/api/v1/tax/payments} & POST & Регистрация уплаты НПД за месяц \\ \hline
+	\texttt{/api/v1/tax/payments/[id]} & DELETE & Удаление записи об уплате \\ \hline
+\end{xltabular}
+
+Фрагмент реализации расчёта налоговой ставки с учётом бонуса представлен на рисунке~\ref{fig:rp_taxrate}.
+
+\begin{figure}[H]
+\begin{lstlisting}
+const TAX_RATE_INDIVIDUAL       = 0.04; // физ. лицо
+const TAX_RATE_BUSINESS         = 0.06; // юр. лицо / ИП
+const TAX_RATE_INDIVIDUAL_BONUS = 0.03; // пониженная ставка с бонусом
+const TAX_RATE_BUSINESS_BONUS   = 0.04;
+
+function taxRate(clientType) {
+  return clientType === "business"
+    ? TAX_RATE_BUSINESS
+    : TAX_RATE_INDIVIDUAL;
+}
+
+// Применение бонуса: скидка = amount * (fullRate - bonusRate)
+const bonusRate = op.client?.type === "business"
+  ? TAX_RATE_BUSINESS_BONUS
+  : TAX_RATE_INDIVIDUAL_BONUS;
+const rawDiscount = amount.times(fullRate - bonusRate);
+const actualDiscount = remaining.lt(rawDiscount)
+  ? remaining
+  : rawDiscount;
+const tax = amount.times(fullRate).minus(actualDiscount);
+\end{lstlisting}
+\caption{Фрагмент tax.service.ts: расчёт ставки НПД с учётом налогового бонуса}
+\label{fig:rp_taxrate}
+\end{figure}
+
+Последовательность формирования сводки по НПД представлена на рисунке~\ref{fig:rp_seq_tax}. Сервис выбирает все доходные операции с привязанными клиентами и зарегистрированные платежи, после чего выполняет помесячный расчёт налога с учётом ставок, бонуса и годового лимита непосредственно в памяти приложения.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[x=1cm,y=1cm]
+  \node[seqactor] (c)  at (0,0)  {Клиент\\(SPA)};
+  \node[seqactor] (s)  at (6,0)  {Route Handler\\+ tax.service};
+  \node[seqactor] (db) at (12,0) {SQLite\\(Prisma)};
+  \foreach \n in {c,s,db} \draw[seqline] (\n.south) -- ++(0,-7.2);
+
+  \draw[seqmsg] (0,-1.0) -- node[seqlbl]{GET /api/v1/tax} (6,-1.0);
+  \draw[seqmsg] (6,-2.0) -- node[seqlbl]{SELECT доходные операции + клиенты} (12,-2.0);
+  \draw[seqret] (12,-2.8) -- node[seqlbl]{operations[]} (6,-2.8);
+  \draw[seqmsg] (6,-3.6) -- node[seqlbl]{SELECT платежи НПД (TaxPayment)} (12,-3.6);
+  \draw[seqret] (12,-4.4) -- node[seqlbl]{payments[]} (6,-4.4);
+  \draw[seqmsg] (6,-5.2) -- ++(1.6,0) -- ++(0,-0.7) -- (6,-5.9);
+  \node[font=\tiny, anchor=west, text width=4.0cm] at (7.8,-5.55) {расчёт ставок 4\,\%/6\,\%, применение бонуса, контроль лимита 2,4 млн};
+  \draw[seqret] (6,-6.9) -- node[seqlbl]{200 OK, TaxDto (история по месяцам)} (0,-6.9);
+\end{tikzpicture}
+\caption{Диаграмма последовательности: формирование сводки по НПД}
+\label{fig:rp_seq_tax}
+\end{figure}
+
+\subsubsection{Модуль аналитики}
+
+Модуль формирует аналитические отчёты за выбранный месяц: сравнение с предыдущим периодом, структуру расходов по категориям, клиентскую концентрацию и матрицу поступлений. Функции сервиса \texttt{src/server/services/analytics.service.ts} приведены в таблице~\ref{tab:rp_analyticsservice}.
+
+\begin{xltabular}{\textwidth}{|p{0.24\linewidth}|p{0.28\linewidth}|X|}
+	\caption{Функции analytics.service.ts\label{tab:rp_analyticsservice}}\\
+	\hline
+	\textbf{Функция} & \textbf{Аргументы} & \textbf{Описание} \\ \hline
+	\endfirsthead
+	\continuecaption{Продолжение таблицы \ref{tab:rp_analyticsservice}}
+	\textbf{Функция} & \textbf{Аргументы} & \textbf{Описание} \\ \hline
+	\endhead
+	\endlastfoot
+	\texttt{getAnalytics} & \texttt{userId, month, options?} & Сравнение доходов и расходов текущего и предыдущего месяца, средние показатели за период, структура расходов по категориям, клиентская концентрация \\ \hline
+	\texttt{getClientMatrix} & \texttt{userId, month, numMonths?} & Матрица поступлений по клиентам за указанный диапазон месяцев; отмечает новых клиентов \\ \hline
+\end{xltabular}
+
+Маршруты REST~API модуля аналитики приведены в таблице~\ref{tab:rp_analytics_api}.
+
+\begin{xltabular}{\textwidth}{|p{0.42\linewidth}|p{0.14\linewidth}|X|}
+	\caption{Маршруты API аналитики\label{tab:rp_analytics_api}}\\
+	\hline
+	\textbf{Маршрут} & \textbf{Метод} & \textbf{Описание} \\ \hline
+	\endfirsthead
+	\continuecaption{Продолжение таблицы \ref{tab:rp_analytics_api}}
+	\textbf{Маршрут} & \textbf{Метод} & \textbf{Описание} \\ \hline
+	\endhead
+	\endlastfoot
+	\texttt{/api/v1/analytics} & GET & Аналитический отчёт за месяц (параметр: \texttt{month}) \\ \hline
+	\texttt{/api/v1/analytics/client-matrix} & GET & Матрица поступлений по клиентам \\ \hline
+\end{xltabular}
+
+\subsubsection{Модуль прогнозирования}
+
+Модуль реализует прогнозирование доходов и расходов на 6~месяцев вперёд с использованием адаптивного экспоненциально взвешенного скользящего среднего (EWMA) с убывающим трендом. Вспомогательные функции модуля приведены в таблице~\ref{tab:rp_forecastfuncs}.
+
+\begin{xltabular}{\textwidth}{|p{0.30\linewidth}|X|}
+	\caption{Функции forecast.service.ts\label{tab:rp_forecastfuncs}}\\
+	\hline
+	\textbf{Функция} & \textbf{Описание} \\ \hline
+	\endfirsthead
+	\continuecaption{Продолжение таблицы \ref{tab:rp_forecastfuncs}}
+	\textbf{Функция} & \textbf{Описание} \\ \hline
+	\endhead
+	\endlastfoot
+	\texttt{capOutliers} & Зажимает значения выборки в пределах $\bar{x} \pm 2\sigma$; защита от выбросов перед обучением \\ \hline
+	\texttt{ewma} & Вычисляет экспоненциально взвешенное скользящее среднее по всей истории с коэффициентом $\alpha = 0{,}3$ \\ \hline
+	\texttt{avgDelta} & Вычисляет среднее значение MoM-дельты (ежемесячного прироста) \\ \hline
+	\texttt{dampedTrend} & Вычисляет накопленный убывающий тренд на $h$ шагов вперёд: $\delta \cdot \varphi \cdot (1-\varphi^h)/(1-\varphi)$, $\varphi = 0{,}85$ \\ \hline
+	\texttt{computeSeasonalFactors} & Вычисляет сезонные коэффициенты по~12~месяцам при наличии не менее 24~месяцев истории \\ \hline
+	\texttt{project} & Формирует прогнозную последовательность: применяет EWMA, убывающий тренд и сезонные коэффициенты \\ \hline
+	\texttt{getForecast} & Публичный метод: возвращает точки графика (история + прогноз) и итоговую таблицу на 6~месяцев \\ \hline
+\end{xltabular}
+
+Фрагмент реализации алгоритма EWMA и убывающего тренда представлен на рисунке~\ref{fig:rp_ewma}.
+
+\begin{figure}[H]
+\begin{lstlisting}
+const ALPHA      = 0.3;   // коэффициент сглаживания EWMA
+const TREND_DAMP = 0.85;  // коэффициент затухания тренда
+
+// Экспоненциально взвешенное скользящее среднее
+function ewma(vals, alpha) {
+  let s = vals[0];
+  for (let i = 1; i < vals.length; i++)
+    s = alpha * vals[i] + (1 - alpha) * s;
+  return s;
+}
+
+// Накопленный убывающий тренд на h шагов:
+// phi^1 + phi^2 + ... + phi^h = phi*(1-phi^h)/(1-phi)
+function dampedTrend(delta, h, phi) {
+  if (phi === 1) return delta * h;
+  return delta * phi * (1 - Math.pow(phi, h)) / (1 - phi);
+}
+
+// Прогноз: базовое EWMA + убывающий тренд + сезонность
+function project(history, steps, firstMonthIdx, factors) {
+  const capped = capOutliers(history);
+  const base   = ewma(capped, ALPHA);
+  const delta  = avgDelta(capped.slice(-TREND_WINDOW));
+  return Array.from({ length: steps }, (_, i) => {
+    const v  = base + dampedTrend(delta, i + 1, TREND_DAMP);
+    const sf = factors ? factors[(firstMonthIdx + i) % 12] : 1;
+    return Math.max(0, v * sf);
+  });
+}
+\end{lstlisting}
+\caption{Фрагмент forecast.service.ts: алгоритм EWMA и убывающего тренда}
+\label{fig:rp_ewma}
+\end{figure}
+
+Маршрут REST~API модуля прогнозирования: \texttt{GET /api/v1/forecast} --- возвращает прогнозные точки графика, сводную таблицу на 6~месяцев и описание применённого алгоритма.
+
+\subsubsection{Модуль дашборда}
+
+Дашборд агрегирует данные из нескольких репозиториев и формирует сводный ответ для главной страницы системы. Функция сервиса \texttt{src/server/services/dashboard.service.ts} приведена в таблице~\ref{tab:rp_dashboard}.
+
+\begin{xltabular}{\textwidth}{|p{0.22\linewidth}|p{0.26\linewidth}|X|}
+	\caption{Функция dashboard.service.ts\label{tab:rp_dashboard}}\\
+	\hline
+	\textbf{Функция} & \textbf{Аргументы} & \textbf{Описание} \\ \hline
+	\endfirsthead
+	\continuecaption{Продолжение таблицы \ref{tab:rp_dashboard}}
+	\textbf{Функция} & \textbf{Аргументы} & \textbf{Описание} \\ \hline
+	\endhead
+	\endlastfoot
+	\texttt{getOverview} & \texttt{userId, month: string} & Возвращает текущий баланс, доходы и расходы за месяц, ежемесячный поток, категориальную разбивку, критические предупреждения (отрицательный баланс, исчерпание лимита, кассовый разрыв, падение дохода) и список финансовых рисков \\ \hline
+\end{xltabular}
+
+Маршрут REST~API модуля дашборда: \texttt{GET /api/v1/dashboard/overview} --- возвращает сводный объект \texttt{DashboardOverviewDto}; параметр запроса \texttt{month} задаёт отображаемый период.
+
+\subsection{Сводная спецификация REST~API}
+
+Полный перечень конечных точек REST~API серверной части системы приведён в таблице~\ref{tab:rp_allapi}.
+
+\begin{xltabular}{\textwidth}{|p{0.40\linewidth}|p{0.17\linewidth}|X|}
+	\caption{Сводная спецификация REST~API\label{tab:rp_allapi}}\\
+	\hline
+	\textbf{Маршрут} & \textbf{Метод} & \textbf{Описание} \\ \hline
+	\endfirsthead
+	\continuecaption{Продолжение таблицы \ref{tab:rp_allapi}}
+	\textbf{Маршрут} & \textbf{Метод} & \textbf{Описание} \\ \hline
+	\endhead
+	\endlastfoot
+	\multicolumn{3}{|l|}{\textit{Аутентификация}} \\ \hline
+	\texttt{/api/auth/login} & POST & Вход в систему \\ \hline
+	\texttt{/api/auth/register} & POST & Регистрация нового пользователя \\ \hline
+	\texttt{/api/auth/logout} & POST & Выход из системы \\ \hline
+	\texttt{/api/auth/me} & GET & Данные текущего пользователя \\ \hline
+	\multicolumn{3}{|l|}{\textit{Профиль и настройки}} \\ \hline
+	\texttt{/api/v1/profile} & GET, PATCH & Получение и обновление профиля \\ \hline
+	\texttt{/api/v1/profile/password} & PATCH & Смена пароля \\ \hline
+	\texttt{/api/v1/settings} & GET, PATCH & Настройки пользователя \\ \hline
+	\multicolumn{3}{|l|}{\textit{Финансовые операции}} \\ \hline
+	\texttt{/api/v1/operations} & GET, POST & Список и создание операций \\ \hline
+	\texttt{/api/v1/operations/[id]} & GET, PATCH, DELETE & Получение, обновление, удаление операции \\ \hline
+	\texttt{/api/v1/operations/[id]/activate} & POST & Активация плановой операции \\ \hline
+	\texttt{/api/v1/balance} & GET & Текущий баланс \\ \hline
+	\texttt{/api/v1/balance/adjust} & POST & Корректировка начального баланса \\ \hline
+	\multicolumn{3}{|l|}{\textit{Шаблоны операций}} \\ \hline
+	\texttt{/api/v1/templates} & GET, POST & Список и создание шаблонов \\ \hline
+	\texttt{/api/v1/templates/[id]} & PATCH, DELETE & Обновление и удаление шаблона \\ \hline
+	\multicolumn{3}{|l|}{\textit{Справочники}} \\ \hline
+	\texttt{/api/v1/categories} & GET, POST & Список и создание категорий \\ \hline
+	\texttt{/api/v1/categories/[id]} & PATCH, DELETE & Обновление и удаление категории \\ \hline
+	\texttt{/api/v1/categories/reorder} & POST & Переупорядочивание категорий \\ \hline
+	\texttt{/api/v1/clients} & GET, POST & Список и создание клиентов \\ \hline
+	\texttt{/api/v1/clients/[id]} & PATCH, DELETE & Обновление и удаление клиента \\ \hline
+	\texttt{/api/v1/clients/reorder} & POST & Переупорядочивание клиентов \\ \hline
+	\multicolumn{3}{|l|}{\textit{Налог НПД}} \\ \hline
+	\texttt{/api/v1/tax} & GET & Сводка по НПД за все месяцы \\ \hline
+	\texttt{/api/v1/tax/payments} & POST & Регистрация уплаты НПД \\ \hline
+	\texttt{/api/v1/tax/payments/[id]} & DELETE & Удаление записи об уплате \\ \hline
+	\multicolumn{3}{|l|}{\textit{Аналитика и прогнозирование}} \\ \hline
+	\texttt{/api/v1/analytics} & GET & Аналитический отчёт за месяц \\ \hline
+	\texttt{/api/v1/analytics/client-matrix} & GET & Матрица поступлений по клиентам \\ \hline
+	\texttt{/api/v1/forecast} & GET & Прогноз доходов и расходов на 6~месяцев \\ \hline
+	\multicolumn{3}{|l|}{\textit{Дашборд и цели}} \\ \hline
+	\texttt{/api/v1/dashboard/overview} & GET & Сводный дашборд за месяц \\ \hline
+	\texttt{/api/v1/goals} & GET, POST & Финансовые цели \\ \hline
+	\texttt{/api/v1/goals/[id]} & PATCH, DELETE & Обновление и удаление цели \\ \hline
+\end{xltabular}
+
+\subsection{Слой доступа к данным и каталог запросов}
+
+\subsubsection{Организация репозиториев}
+
+Слой доступа к данным изолирован в каталоге \texttt{src/server/repositories/}. Каждый репозиторий инкапсулирует запросы Prisma для одной предметной области и предоставляет сервисам типизированные методы, скрывая детали построения запросов. Такая организация исключает прямое обращение к ORM из бизнес-логики и упрощает сопровождение: при изменении схемы данных правки локализованы в репозитории.
+
+Ключевой принцип всех репозиториев~--- изоляция данных по пользователю. Каждый запрос содержит условие \texttt{userId}, что гарантирует доступ пользователя исключительно к собственным записям. Состав репозиториев приведён в таблице~\ref{tab:rp_repos}.
+
+\begin{xltabular}{\textwidth}{|p{0.34\linewidth}|X|}
+	\caption{Репозитории слоя доступа к данным\label{tab:rp_repos}}\\
+	\hline
+	\textbf{Репозиторий} & \textbf{Назначение} \\ \hline
+	\endfirsthead
+	\continuecaption{Продолжение таблицы \ref{tab:rp_repos}}
+	\textbf{Репозиторий} & \textbf{Назначение} \\ \hline
+	\endhead
+	\endlastfoot
+	\texttt{user.repository.ts} & Поиск и создание пользователей, чтение профиля и настроек \\ \hline
+	\texttt{operation.repository.ts} & CRUD операций, выборка с фильтрами, выборка доходов за год для контроля лимита \\ \hline
+	\texttt{category.repository.ts} & CRUD категорий, переупорядочивание \\ \hline
+	\texttt{client.repository.ts} & CRUD клиентов, переупорядочивание \\ \hline
+	\texttt{tax.repository.ts} & Выборка доходных операций с клиентами, сумм за год, платежей НПД \\ \hline
+	\texttt{analytics.repository.ts} & Помесячный поток, разбивка по категориям и клиентам, матрица поступлений \\ \hline
+	\texttt{forecast.repository.ts} & Помесячный поток доходов и расходов для прогнозирования \\ \hline
+	\texttt{dashboard.repository.ts} & Агрегированные суммы по типам, разбивка по категориям, счётчики клиентов \\ \hline
+	\texttt{goal.repository.ts} & CRUD финансовых целей по месяцам \\ \hline
+	\texttt{template.repository.ts} & CRUD шаблонов операций \\ \hline
+\end{xltabular}
+
+\subsubsection{Каталог основных запросов к базе данных}
+
+Основные запросы серверной подсистемы, формируемые средствами Prisma, приведены в таблице~\ref{tab:rp_queries}. Все запросы выполняются в контексте конкретного пользователя.
+
+\begin{xltabular}{\textwidth}{|p{0.34\linewidth}|X|}
+	\caption{Каталог основных запросов к базе данных\label{tab:rp_queries}}\\
+	\hline
+	\textbf{Метод репозитория} & \textbf{Логика запроса} \\ \hline
+	\endfirsthead
+	\continuecaption{Продолжение таблицы \ref{tab:rp_queries}}
+	\textbf{Метод репозитория} & \textbf{Логика запроса} \\ \hline
+	\endhead
+	\endlastfoot
+	\texttt{findByUsername} & Поиск пользователя по уникальному логину для входа и проверки уникальности \\ \hline
+	\texttt{listByUser} & Выборка операций пользователя с фильтрами по диапазону дат, категории и клиенту, сортировка по дате \\ \hline
+	\texttt{listYearIncomeForLimit} & Выборка доходных операций за текущий год без корректировок для расчёта годового лимита \\ \hline
+	\texttt{getIncomeOperationsWithClient} & Выборка доходных операций за период вместе с данными клиента (тип контрагента) для расчёта ставки НПД \\ \hline
+	\texttt{getYearIncomeTotal} & Агрегатная сумма дохода за год (\texttt{\_sum.amount}) \\ \hline
+	\texttt{getTaxPayments} & Выборка зарегистрированных платежей НПД по месяцам \\ \hline
+	\texttt{monthlyFlow} & Выборка всех операций для построения помесячного потока доходов и расходов \\ \hline
+	\texttt{clientIncomeBreakdown} & Группировка доходов по клиентам за период \\ \hline
+	\texttt{categoryExpenseBreakdown} & Группировка расходов по категориям за период \\ \hline
+	\texttt{sumByType} & Агрегатные суммы доходов и расходов с группировкой по типу операции \\ \hline
+\end{xltabular}
+
+\subsection{Детальная реализация ключевых алгоритмов}
+
+\subsubsection{Помесячный расчёт НПД с учётом бонуса и лимита}
+
+Алгоритм расчёта налога реализован в методе \texttt{getTaxSummary} и состоит из следующих этапов:
+\begin{enumerate}
+    \item Определение диапазона месяцев от первой доходной операции пользователя до текущего месяца.
+    \item Выборка всех доходных операций за этот диапазон вместе с данными клиентов и зарегистрированных платежей НПД.
+    \item Определение операций, превышающих годовой лимит 2~400~000~рублей: операции текущего года сортируются по дате, накопительная сумма сравнивается с лимитом, операции сверх лимита помечаются как необлагаемые.
+    \item Распределение налогового бонуса (10~000~рублей): по каждой облагаемой операции вычисляется скидка как разность полной и пониженной ставки; остаток бонуса уменьшается до его исчерпания.
+    \item Группировка по месяцам: для каждого месяца вычисляется облагаемый доход, сумма налога за вычетом использованного бонуса, отдельно учитывается сверхлимитный доход.
+    \item Формирование итоговой сводки: текущий и предыдущий месяцы, полная история, налог и доход за год, процент использования лимита, остаток бонуса.
+\end{enumerate}
+
+Ставка налога определяется типом контрагента: 4\,\% для операций с физическими лицами и 6\,\% для операций с юридическими лицами и индивидуальными предпринимателями. При активированном налоговом бонусе ставка временно понижается до 3\,\% и 4\,\% соответственно, пока не будет исчерпана сумма бонуса.
+
+\subsubsection{Определение сверхлимитных операций}
+
+В соответствии с условиями режима НПД доход, превышающий 2~400~000~рублей за календарный год, не облагается налогом по льготным ставкам. Для корректного расчёта серверная часть определяет, какие именно операции выходят за лимит. Фрагмент алгоритма представлен на рисунке~\ref{fig:rp_overlimit}.
+
+\begin{figure}[H]
+\begin{lstlisting}
+// Операции текущего года сортируются по дате;
+// накопительная сумма сравнивается с годовым лимитом
+let running = new Prisma.Decimal(0);
+for (const op of yearOps) {
+  running = running.plus(op.amount);
+  if (running.gt(yearlyLimit)) {
+    overLimitIdSet.add(op.id); // операция сверх лимита
+  }
+}
+\end{lstlisting}
+\caption{Фрагмент tax.service.ts: определение сверхлимитных операций}
+\label{fig:rp_overlimit}
+\end{figure}
+
+\subsubsection{Агрегация аналитических показателей}
+
+Модуль аналитики формирует отчёт за выбранный месяц на основе единой выборки помесячного потока. Алгоритм \texttt{getAnalytics} выполняет следующие действия:
+\begin{enumerate}
+    \item Построение карты помесячных сумм доходов и расходов по всем операциям пользователя.
+    \item Сравнение текущего и предыдущего месяцев: расчёт чистого результата, маржинальности, темпов прироста дохода и расхода, среднего чека.
+    \item Расчёт средних показателей за выбранный период с учётом необязательного диапазона усреднения.
+    \item Построение структуры расходов по категориям: для каждой категории вычисляется доля от суммы положительных расходов.
+    \item Построение клиентской концентрации: доля каждого клиента в доходе, число новых клиентов за месяц.
+\end{enumerate}
+
+Доли категорий и клиентов рассчитываются от суммы только положительных значений, что исключает искажение при наличии возвратов (отрицательных операций), уменьшающих итог по отдельной категории или клиенту.
+
+\subsubsection{Прогнозирование доходов и расходов}
+
+Алгоритм прогнозирования реализует адаптивную модель на основе экспоненциально взвешенного скользящего среднего (EWMA) с убывающим трендом. Этапы работы метода \texttt{getForecast}:
+\begin{enumerate}
+    \item Построение помесячного ряда доходов и расходов; заполнение пропущенных месяцев нулевыми значениями (отсутствие операций~--- это реальные данные, а не пробел).
+    \item Исключение текущего (незавершённого) месяца из обучающей выборки, чтобы неполные данные не искажали оценку.
+    \item Зажим выбросов в пределах $\bar{x} \pm 2\sigma$ для защиты от аномальных значений.
+    \item Вычисление базового уровня методом EWMA с коэффициентом сглаживания $\alpha = 0{,}3$.
+    \item Вычисление среднего ежемесячного прироста по последним 6~месяцам и применение убывающего тренда с коэффициентом затухания $\varphi = 0{,}85$.
+    \item При наличии не менее 24~месяцев истории~--- применение сезонных коэффициентов по месяцам календарного года.
+    \item Формирование прогноза на 6~месяцев: первые 3~месяца~--- уверенный горизонт, последующие 3~--- ориентировочный.
+\end{enumerate}
+
+Формула прогноза на $h$ шагов вперёд имеет вид: $\hat{x}_{t+h} = S_t + \delta \cdot \varphi \cdot (1 - \varphi^h) / (1 - \varphi)$, где $S_t$~--- базовый уровень EWMA, $\delta$~--- средний месячный прирост, $\varphi$~--- коэффициент затухания тренда. Убывающий характер тренда предотвращает неограниченный рост прогноза на дальнем горизонте.
+
+\subsection{Обработка ошибок и отказоустойчивость}
+
+Все Route~Handlers серверной части используют единый формат ответа: при успехе возвращается объект \texttt{\{ok: true, data: \{...\}\}}, при ошибке~--- \texttt{\{ok: false, message: "..."\}}. HTTP-статус устанавливается в соответствии со стандартом: 200 для успешных операций, 201 при создании ресурса, 400 при некорректных входных данных, 401 при отсутствии или недействительности сессии, 403 при доступе к чужому объекту, 404 при отсутствии запрашиваемого ресурса.
+
+Вся бизнес-логика выполняется в блоках \texttt{try/catch}. Исключения уровня сервиса преобразуются в соответствующие HTTP-ответы на уровне Route~Handler. Транзакционные операции (создание уплаты НПД, удаление связанных объектов) выполняются через \texttt{prisma.\$transaction}, что обеспечивает атомарность при сбоях.
+
+\subsection{Тестирование серверной части}
+
+\subsubsection{Интеграционное тестирование API}
+
+Интеграционное тестирование серверной части выполнялось путём последовательной отправки HTTP-запросов к запущенному локальному серверу и проверки корректности ответов. Тестирование охватывало основные сценарии использования REST~API.
+
+Состав интеграционных тест-кейсов приведён в таблице~\ref{tab:rp_tests}.
+
+\begin{xltabular}{\textwidth}{|p{0.27\linewidth}|p{0.38\linewidth}|X|}
+	\caption{Тест-кейсы интеграционного тестирования API\label{tab:rp_tests}}\\
+	\hline
+	\textbf{Проверяемый сценарий} & \textbf{Запрос} & \textbf{Ожидаемый результат} \\ \hline
+	\endfirsthead
+	\continuecaption{Продолжение таблицы \ref{tab:rp_tests}}
+	\textbf{Проверяемый сценарий} & \textbf{Запрос} & \textbf{Ожидаемый результат} \\ \hline
+	\endhead
+	\endlastfoot
+	Регистрация нового пользователя & POST /api/auth/register & 200, cookie установлен, возвращается username \\ \hline
+	Повторная регистрация с тем же логином & POST /api/auth/register & 400, сообщение об ошибке уникальности \\ \hline
+	Вход с корректными учётными данными & POST /api/auth/login & 200, cookie установлен \\ \hline
+	Вход с неверным паролем & POST /api/auth/login & 401, сообщение «Неверный пароль» \\ \hline
+	Доступ к защищённому ресурсу без сессии & GET /api/v1/operations & 401, \texttt{ok: false} \\ \hline
+	Создание операции с валидными данными & POST /api/v1/operations & 201, объект созданной операции \\ \hline
+	Создание операции с несуществующей категорией & POST /api/v1/operations & 400, сообщение «Категория не найдена» \\ \hline
+	Получение расчёта НПД при наличии доходов & GET /api/v1/tax & 200, история по месяцам, суммы налога \\ \hline
+	Регистрация уплаты НПД & POST /api/v1/tax/payments & 200, расходная операция создана автоматически \\ \hline
+	Получение аналитики за месяц & GET /api/v1/analytics?month=... & 200, сравнение периодов, структура расходов \\ \hline
+	Прогноз при менее 2~месяцев истории & GET /api/v1/forecast & 200, сообщение «Нет данных для прогноза» \\ \hline
+	Прогноз при наличии истории 3+ месяцев & GET /api/v1/forecast & 200, 6 прогнозных точек и сводная таблица \\ \hline
+	Удаление операции другого пользователя & DELETE /api/v1/operations/[чужой id] & 404, ресурс не найден \\ \hline
+\end{xltabular}
+
+Результат тестирования выполнения основных сценариев представлен на рисунке~\ref{fig:rp_test_result}.
+
+\begin{figure}[H]
+\begin{lstlisting}
+POST /api/auth/register   {username:"testuser", password:"pass123"}
+  -> 200  {ok:true, data:{username:"testuser", name:"testuser"}}
+
+POST /api/auth/login      {username:"testuser", password:"wrongpass"}
+  -> 401  {ok:false, message:"Неверный пароль."}
+
+POST /api/auth/login      {username:"testuser", password:"pass123"}
+  -> 200  {ok:true, data:{username:"testuser", name:"testuser"}}
+
+GET  /api/v1/operations
+  -> 200  {ok:true, data:[]}  // новый пользователь, операций нет
+
+POST /api/v1/operations   {type:"income", amount:"50000", ...}
+  -> 201  {ok:true, data:{id:"cm...", type:"income", amount:"50000"}}
+
+GET  /api/v1/tax
+  -> 200  {ok:true, data:{currentMonth:{taxAmount:"2000.00",
+           taxableIncome:"50000.00"}, yearlyLimitPercent:"2.1"}}
+
+GET  /api/v1/forecast
+  -> 200  {ok:true, data:{dataMonths:1,
+           algorithmNote:"Адаптивное среднее (EWMA) - 1 мес",
+           summary:[{month:"2026-07", income:"50000.00", ...}]}}
+\end{lstlisting}
+\caption{Результат интеграционного тестирования основных сценариев API}
+\label{fig:rp_test_result}
+\end{figure}
+
+\subsubsection{Верификация алгоритма расчёта НПД}
+
+Корректность алгоритма расчёта налога проверялась на контрольных примерах с известными результатами. Описание проверенных случаев приведено в таблице~\ref{tab:rp_tax_verify}.
+
+\begin{xltabular}{\textwidth}{|p{0.40\linewidth}|p{0.20\linewidth}|X|}
+	\caption{Верификация алгоритма расчёта НПД\label{tab:rp_tax_verify}}\\
+	\hline
+	\textbf{Условие} & \textbf{Ожидаемый налог} & \textbf{Результат} \\ \hline
+	\endfirsthead
+	\continuecaption{Продолжение таблицы \ref{tab:rp_tax_verify}}
+	\textbf{Условие} & \textbf{Ожидаемый налог} & \textbf{Результат} \\ \hline
+	\endhead
+	\endlastfoot
+	Доход 50~000~₽ от физ. лица, бонус не активирован & 2~000~₽ (4\,\%) & Верно \\ \hline
+	Доход 50~000~₽ от ИП, бонус не активирован & 3~000~₽ (6\,\%) & Верно \\ \hline
+	Доход 50~000~₽ от физ. лица, бонус 10~000~₽ активирован & 1~500~₽ (3\,\%) & Верно \\ \hline
+	Доход, превышающий лимит 2~400~000~₽, сверхлимитная часть & 0~₽ (не облагается) & Верно \\ \hline
+	Бонус исчерпан (использовано все 10~000~₽) & Без скидки (4\,\% или 6\,\%) & Верно \\ \hline
+\end{xltabular}
+
+\subsubsection{Тестирование граничных случаев}
+
+Помимо основных сценариев, проверялась устойчивость серверной части к граничным и нетипичным входным данным. Проверенные граничные случаи приведены в таблице~\ref{tab:rp_edge}.
+
+\begin{xltabular}{\textwidth}{|p{0.42\linewidth}|X|}
+	\caption{Тестирование граничных случаев\label{tab:rp_edge}}\\
+	\hline
+	\textbf{Граничный случай} & \textbf{Поведение системы} \\ \hline
+	\endfirsthead
+	\continuecaption{Продолжение таблицы \ref{tab:rp_edge}}
+	\textbf{Граничный случай} & \textbf{Поведение системы} \\ \hline
+	\endhead
+	\endlastfoot
+	Запрос аналитики при отсутствии операций & Возвращается отчёт с нулевыми показателями, ошибки нет \\ \hline
+	Прогноз при наличии 1~месяца истории & Применяется только EWMA без тренда, формируется ориентировочный прогноз \\ \hline
+	Прогноз при пропусках в истории операций & Пропущенные месяцы заполняются нулями, ряд остаётся непрерывным \\ \hline
+	Операция с возвратом (отрицательная сумма) & Доли категорий и клиентов рассчитываются от положительных значений, искажения нет \\ \hline
+	Доход ровно на границе лимита 2~400~000~₽ & Операция облагается, следующая за ней~--- помечается сверхлимитной \\ \hline
+	Расчёт НПД при доходе от клиента без указанного типа & Применяется ставка 4\,\% (по умолчанию~--- физическое лицо) \\ \hline
+	Удаление категории, используемой в операциях & Запрос отклоняется (ограничение целостности \texttt{onDelete: Restrict}) \\ \hline
+	Удаление клиента, используемого в операциях & Связь обнуляется (\texttt{onDelete: SetNull}), операции сохраняются \\ \hline
+	Регистрация с логином короче 3~символов & 400, сообщение о недопустимой длине логина \\ \hline
+	Запрос с истёкшим или подделанным токеном & Проверка HMAC-подписи не проходит, возвращается 401 \\ \hline
+\end{xltabular}
+
+\subsection{Системное тестирование}
+
+Системное тестирование проводилось в виде сквозной проверки всего жизненного цикла работы пользователя с системой.
+
+Проверяемый системный сценарий включал следующие действия:
+\begin{enumerate}
+    \item Регистрация нового пользователя.
+    \item Создание категорий доходов и расходов.
+    \item Добавление клиентов в справочник.
+    \item Внесение доходных операций с указанием клиентов и категорий.
+    \item Внесение расходных операций.
+    \item Проверка корректности расчёта налога за текущий месяц.
+    \item Регистрация уплаты НПД и автоматическое создание расходной операции.
+    \item Проверка аналитического отчёта: сравнение периодов и структура расходов.
+    \item Получение прогноза доходов и расходов на 6~месяцев.
+    \item Проверка дашборда: отображение баланса, предупреждений и рисков.
+\end{enumerate}
+
+Системный сценарий выполнен полностью. Все показатели совпали с ожидаемыми: налог рассчитан верно, аналитика корректно агрегирует данные по периодам и клиентам, прогноз формируется из накопленной истории, дашборд отображает актуальное состояние.
+
+\subsection{Соответствие клиентских модулей и серверных сервисов}
+
+Серверная часть разрабатывалась в рамках стартап-проекта как самостоятельная подсистема, предоставляющая REST~API клиентской части. Для обеспечения согласованности разработки определено соответствие между экранами клиентского приложения и обслуживающими их серверными сервисами. Соответствие приведено в таблице~\ref{tab:rp_clientmap}.
+
+\begin{xltabular}{\textwidth}{|p{0.30\linewidth}|p{0.32\linewidth}|X|}
+	\caption{Соответствие клиентских модулей и серверных сервисов\label{tab:rp_clientmap}}\\
+	\hline
+	\textbf{Раздел клиента} & \textbf{Серверный сервис} & \textbf{Основные маршруты} \\ \hline
+	\endfirsthead
+	\continuecaption{Продолжение таблицы \ref{tab:rp_clientmap}}
+	\textbf{Раздел клиента} & \textbf{Серверный сервис} & \textbf{Основные маршруты} \\ \hline
+	\endhead
+	\endlastfoot
+	Вход и регистрация & \texttt{auth.service} & \texttt{/api/auth/*} \\ \hline
+	Главная (дашборд) & \texttt{dashboard.service} & \texttt{/api/v1/dashboard/overview} \\ \hline
+	Операции & \texttt{operation.service} & \texttt{/api/v1/operations} \\ \hline
+	Справочники & \texttt{category.service}, \texttt{client.service} & \texttt{/api/v1/categories}, \texttt{/api/v1/clients} \\ \hline
+	Налоги & \texttt{tax.service} & \texttt{/api/v1/tax} \\ \hline
+	Аналитика & \texttt{analytics.service} & \texttt{/api/v1/analytics} \\ \hline
+	Прогноз & \texttt{forecast.service} & \texttt{/api/v1/forecast} \\ \hline
+	Цели & \texttt{goal.service} & \texttt{/api/v1/goals} \\ \hline
+	Профиль и настройки & \texttt{user.service} & \texttt{/api/v1/profile}, \texttt{/api/v1/settings} \\ \hline
+\end{xltabular}
+
+\subsection{Матрица трассируемости требований}
+
+Для подтверждения полноты реализации выполнено сопоставление функциональных требований технического задания с реализующими их серверными модулями и проверяющими их тестами. Матрица трассируемости приведена в таблице~\ref{tab:rp_trace}.
+
+\begin{xltabular}{\textwidth}{|p{0.40\linewidth}|p{0.28\linewidth}|X|}
+	\caption{Матрица трассируемости требований\label{tab:rp_trace}}\\
+	\hline
+	\textbf{Требование} & \textbf{Модуль реализации} & \textbf{Проверка} \\ \hline
+	\endfirsthead
+	\continuecaption{Продолжение таблицы \ref{tab:rp_trace}}
+	\textbf{Требование} & \textbf{Модуль реализации} & \textbf{Проверка} \\ \hline
+	\endhead
+	\endlastfoot
+	Регистрация и аутентификация пользователей & \texttt{auth.service}, \texttt{session.ts} & Интеграционный тест \\ \hline
+	Изоляция данных пользователя & Слой репозиториев (условие \texttt{userId}) & Тест доступа к чужим объектам \\ \hline
+	Учёт доходных и расходных операций & \texttt{operation.service} & Интеграционный тест \\ \hline
+	Ведение справочников категорий и клиентов & \texttt{category.service}, \texttt{client.service} & Интеграционный тест \\ \hline
+	Автоматический расчёт НПД по ставкам 4\,\%/6\,\% & \texttt{tax.service} & Верификация на контрольных примерах \\ \hline
+	Учёт налогового бонуса 10~000~₽ & \texttt{tax.service} & Верификация на контрольных примерах \\ \hline
+	Контроль годового лимита дохода & \texttt{tax.service}, \texttt{operation.service} & Тест граничных случаев \\ \hline
+	Аналитика финансовой деятельности & \texttt{analytics.service} & Интеграционный тест \\ \hline
+	Прогнозирование доходов и расходов & \texttt{forecast.service} & Тест граничных случаев \\ \hline
+	Выявление финансовых рисков & \texttt{dashboard.service} & Системный тест \\ \hline
+\end{xltabular}
+
+\subsection{Отладка, журналирование и типичные ошибки}
+
+В процессе разработки серверной части применялись следующие средства отладки и контроля корректности:
+\begin{itemize}
+    \item статическая проверка типов TypeScript на этапе сборки, исключающая значительную часть ошибок до запуска;
+    \item журналирование ошибок выполнения запросов на уровне Route~Handler с возвратом клиенту безопасного сообщения без раскрытия внутренних деталей;
+    \item проверка корректности SQL-запросов и схемы средствами Prisma, контроль соответствия типов данных модели;
+    \item ручная проверка ответов API инструментами тестирования HTTP-запросов.
+\end{itemize}
+
+Типичные ошибки, выявленные и устранённые в ходе разработки, приведены в таблице~\ref{tab:rp_bugs}.
+
+\begin{xltabular}{\textwidth}{|p{0.40\linewidth}|X|}
+	\caption{Типичные ошибки и способы их устранения\label{tab:rp_bugs}}\\
+	\hline
+	\textbf{Проблема} & \textbf{Решение} \\ \hline
+	\endfirsthead
+	\continuecaption{Продолжение таблицы \ref{tab:rp_bugs}}
+	\textbf{Проблема} & \textbf{Решение} \\ \hline
+	\endhead
+	\endlastfoot
+	Потеря точности при операциях с денежными суммами & Использование типа \texttt{Decimal} вместо чисел с плавающей точкой \\ \hline
+	Искажение прогноза из-за неполного текущего месяца & Исключение текущего месяца из обучающей выборки \\ \hline
+	Искажение долей категорий при наличии возвратов & Расчёт долей от суммы только положительных значений \\ \hline
+	Неоднозначность формата даты в SQLite & Извлечение месяца на стороне приложения из ISO-строки \\ \hline
+	Превышение прогнозом разумных значений на дальнем горизонте & Применение убывающего тренда с коэффициентом затухания \\ \hline
+\end{xltabular}
+
+\subsection{Сборка, конфигурация и развёртывание серверной части}
+
+\subsubsection{Конфигурация окружения}
+
+Серверная часть использует переменные окружения, задаваемые в файле \texttt{.env}. Описание параметров конфигурации приведено в таблице~\ref{tab:rp_env}.
+
+\begin{xltabular}{\textwidth}{|p{0.32\linewidth}|X|}
+	\caption{Переменные окружения серверной части\label{tab:rp_env}}\\
+	\hline
+	\textbf{Переменная} & \textbf{Назначение} \\ \hline
+	\endfirsthead
+	\continuecaption{Продолжение таблицы \ref{tab:rp_env}}
+	\textbf{Переменная} & \textbf{Назначение} \\ \hline
+	\endhead
+	\endlastfoot
+	\texttt{DATABASE\_URL} & Путь к файлу базы данных SQLite; формат: \texttt{file:./dev.db} \\ \hline
+	\texttt{AUTH\_SECRET} & Секретный ключ для подписи HMAC-токенов сессии; рекомендуемая длина~--- не менее 32~символов \\ \hline
+	\texttt{NODE\_ENV} & Режим запуска: \texttt{development} или \texttt{production}; при \texttt{production} cookie устанавливается с флагом \texttt{Secure} \\ \hline
+\end{xltabular}
+
+\subsubsection{Локальная сборка и запуск}
+
+Порядок запуска сервера в режиме разработки:
+\begin{enumerate}
+    \item Установить зависимости: \texttt{npm install}.
+    \item Создать файл \texttt{.env} с переменными \texttt{DATABASE\_URL} и \texttt{AUTH\_SECRET}.
+    \item Применить миграции и создать базу данных: \texttt{npx prisma migrate dev}.
+    \item Запустить сервер разработки: \texttt{npm run dev}.
+    \item Открыть в браузере \texttt{http://localhost:3000}.
+\end{enumerate}
+
+Для производственного развёртывания необходимо выполнить сборку проекта командой \texttt{npm run build}, после чего запустить сервер командой \texttt{npm run start}. Перед запуском должны быть применены миграции: \texttt{npx prisma migrate deploy}.
+
+\subsubsection{Минимальная конфигурация технических средств}
+
+Для запуска серверной части необходимо следующее окружение:
+\begin{itemize}
+    \item Node.js версии 20 и выше;
+    \item оперативная память от 512~МБ;
+    \item свободное место на диске от 100~МБ для базы данных и временных файлов;
+    \item операционная система с поддержкой Node.js (Windows, macOS, Linux).
+\end{itemize}

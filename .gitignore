@@ -1,0 +1,13 @@
+# LaTeX build artifacts
+*.aux
+*.log
+*.fls
+*.fdb_latexmk
+*.out
+*.toc
+*.lop
+*.lpc
+*.synctex.gz
+*.xdv
+*.dvi
+*~

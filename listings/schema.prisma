@@ -1,0 +1,157 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+enum OperationType {
+  income
+  expense
+}
+
+enum CategoryType {
+  income
+  expense
+}
+
+enum ClientType {
+  individual
+  business
+}
+
+model User {
+  id             String               @id @default(cuid())
+  username       String?              @unique
+  email          String?              @unique
+  passwordHash   String
+  name           String
+  initialBalance Decimal              @default(0)
+  yearlyLimit    Decimal              @default(2400000)
+  // configurable risk thresholds (used by analytics service)
+  settingClientConcentrationThreshold Int     @default(60)
+  settingIncomeDropThreshold          Int     @default(30)
+  settingExpenseRatioThreshold        Decimal @default(0.8)
+  taxBonusEnabled   Boolean  @default(false)
+  taxBonusTotal     Decimal  @default(0)
+  inn               String?
+  selfEmployedSince DateTime?
+  createdAt      DateTime             @default(now())
+  updatedAt      DateTime             @updatedAt
+  categories     Category[]
+  clients        Client[]
+  operations     Operation[]
+  templates      OperationTemplate[]
+  monthlyGoals   MonthlyGoal[]
+  taxPayments    TaxPayment[]
+}
+
+model Category {
+  id         String              @id @default(cuid())
+  userId     String
+  name       String
+  type       CategoryType
+  position   Int                 @default(0)
+  createdAt  DateTime            @default(now())
+  updatedAt  DateTime            @updatedAt
+  user       User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  operations Operation[]
+  templates  OperationTemplate[]
+
+  @@unique([userId, name, type])
+  @@index([userId, type])
+  @@index([userId, position])
+}
+
+model Client {
+  id          String              @id @default(cuid())
+  userId      String
+  name        String
+  contactInfo String?
+  type        ClientType          @default(individual)
+  position    Int                 @default(0)
+  createdAt   DateTime            @default(now())
+  updatedAt   DateTime            @updatedAt
+  user        User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  operations  Operation[]
+  templates   OperationTemplate[]
+
+  @@unique([userId, name])
+  @@index([userId, type])
+  @@index([userId, position])
+}
+
+model Operation {
+  id           String        @id @default(cuid())
+  userId       String
+  type         OperationType
+  amount       Decimal
+  date         DateTime
+  categoryId   String
+  clientId     String?
+  description  String?
+  isAdjustment Boolean       @default(false)
+  isTaxPayment Boolean       @default(false)
+  taxPaymentId String?       @unique
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+  user        User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  category    Category      @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  client      Client?       @relation(fields: [clientId], references: [id], onDelete: SetNull)
+
+  @@index([userId, date])
+  @@index([userId, type, date])
+  @@index([userId, categoryId])
+  @@index([userId, clientId])
+}
+
+model OperationTemplate {
+  id          String        @id @default(cuid())
+  userId      String
+  name        String
+  type        OperationType
+  amount      Decimal
+  categoryId  String
+  clientId    String?
+  description String?
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+  user        User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  category    Category      @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  client      Client?       @relation(fields: [clientId], references: [id], onDelete: SetNull)
+
+  @@unique([userId, name])
+  @@index([userId])
+}
+
+model MonthlyGoal {
+  id           String   @id @default(cuid())
+  userId       String
+  month        String
+  incomeGoal   Decimal?
+  expenseGoal  Decimal?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, month])
+  @@index([userId])
+}
+
+model TaxPayment {
+  id        String   @id @default(cuid())
+  userId    String
+  month     String
+  amount    Decimal
+  paidAt    DateTime @default(now())
+  note      String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, month])
+  @@index([userId])
+}
